@@ -8,6 +8,7 @@ filters out false positives, and saves a clean list to results.csv.
 import csv
 import re
 import time
+from datetime import date
 from urllib.parse import quote
 
 import requests
@@ -35,6 +36,7 @@ KEYWORDS = [
     "operated equipment",
     "hourly work",
     "gravel",
+    "mobile equipment",
 ]
 
 # Titles that contain any of these words are dropped, even if a keyword matched.
@@ -150,8 +152,10 @@ def parse_table(html):
 
         title_cell = cells[0]
         link_tag = title_cell.find("a")
+        # Prefer the title attribute: the site stores the full un-truncated
+        # title there even when the visible link text is cut short with "…".
         title = (
-            link_tag.get_text(strip=True) if link_tag
+            (link_tag.get("title") or link_tag.get_text(strip=True)) if link_tag
             else title_cell.get_text(strip=True)
         )
         relative_link = link_tag.get("href", "") if link_tag else ""
@@ -193,6 +197,19 @@ def deduplicate(rows):
             seen.add(row["link"])
             unique.append(row)
     return unique
+
+
+def is_still_open(row):
+    """Return True if the tender's closing date is today or in the future.
+
+    Drops notices that have already closed.  If the date can't be parsed
+    (unexpected format), the row is kept rather than silently dropped.
+    """
+    try:
+        close = date.fromisoformat(row["close_date"].replace("/", "-"))
+        return close >= date.today()
+    except (ValueError, AttributeError):
+        return True
 
 
 def sanity_check(results):
@@ -250,16 +267,18 @@ def main():
     ]
 
     unique = deduplicate(filtered)
+    open_tenders = [row for row in unique if is_still_open(row)]
 
     print(f"Matching rows (after filtering): {len(filtered)}")
     print(f"Unique tenders (after deduplication): {len(unique)}")
-    for row in unique:
+    print(f"Still open (close_date >= today): {len(open_tenders)}")
+    for row in open_tenders:
         print(f"  {row['title'][:80]}")
 
     print("\nRunning sanity check...")
-    sanity_check(unique)
+    sanity_check(open_tenders)
 
-    save_csv(unique, OUTPUT_FILE)
+    save_csv(open_tenders, OUTPUT_FILE)
 
 
 if __name__ == "__main__":
