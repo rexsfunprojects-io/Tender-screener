@@ -103,6 +103,32 @@ def fetch_page(url):
     return html
 
 
+def matches_keyword(title):
+    """Return True if the title contains any KEYWORD as a whole word or phrase.
+
+    Uses a word-boundary regex so 'haul' matches 'haul' but not 'hauling',
+    and 'tow truck' matches the phrase but not just 'tow' or 'Town of...'.
+    """
+    for kw in KEYWORDS:
+        pattern = r"\b" + re.escape(kw) + r"\b"
+        if re.search(pattern, title, re.IGNORECASE):
+            return True
+    return False
+
+
+def should_exclude(title):
+    """Return True if the title contains any EXCLUDE_WORDS word or phrase.
+
+    Titles that match are dropped even when a keyword also matched.
+    Example: 'gravel' matches, but 'bridge' excludes a gravel-bridge-repair title.
+    """
+    for word in EXCLUDE_WORDS:
+        pattern = r"\b" + re.escape(word) + r"\b"
+        if re.search(pattern, title, re.IGNORECASE):
+            return True
+    return False
+
+
 def parse_table(html):
     """Read the results table and return a list of row dicts.
 
@@ -162,7 +188,14 @@ def main():
         all_rows.extend(rows)
 
     print(f"\nTotal rows (before filtering): {len(all_rows)}")
-    for row in all_rows:
+
+    filtered = [
+        row for row in all_rows
+        if matches_keyword(row["title"]) and not should_exclude(row["title"])
+    ]
+
+    print(f"Matching rows (after filtering): {len(filtered)}")
+    for row in filtered:
         print(f"  {row['title'][:80]}")
 
 
