@@ -161,16 +161,67 @@ def parse_table(html):
             else relative_link
         )
 
+        def extract_date(cell):
+            # The site sometimes appends "Amended" inside the date cell.
+            # Pull out just the YYYY/MM/DD part.
+            text = cell.get_text(strip=True)
+            match = re.match(r"\d{4}/\d{2}/\d{2}", text)
+            return match.group(0) if match else text
+
         rows.append({
             "title": title,
             "category": cells[1].get_text(strip=True),
-            "open_date": cells[2].get_text(strip=True),
-            "close_date": cells[3].get_text(strip=True),
+            "open_date": extract_date(cells[2]),
+            "close_date": extract_date(cells[3]),
             "organization": cells[4].get_text(strip=True),
             "link": full_link,
         })
 
     return rows
+
+
+def deduplicate(rows):
+    """Remove duplicate rows that share the same link URL.
+
+    The same tender can appear in results for several keywords.
+    We keep only the first occurrence.
+    """
+    seen = set()
+    unique = []
+    for row in rows:
+        if row["link"] not in seen:
+            seen.add(row["link"])
+            unique.append(row)
+    return unique
+
+
+def sanity_check(results):
+    """Warn if any expected tender title is missing from the final results.
+
+    If a title phrase from SANITY_CHECK_TITLES isn't found, it probably means
+    the keyword or exclude filters are accidentally too strict.
+    """
+    all_titles = " ".join(r["title"] for r in results)
+    for phrase in SANITY_CHECK_TITLES:
+        if phrase.lower() not in all_titles.lower():
+            print(
+                f"  WARNING: expected tender not found — "
+                f'"{phrase}" is missing from results. '
+                "Filter may be too strict."
+            )
+
+
+def save_csv(results, filename):
+    """Write results to a CSV file.
+
+    Each row becomes one line. The first line is a header with column names.
+    """
+    fieldnames = ["title", "category", "open_date", "close_date", "organization", "link"]
+    with open(filename, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(results)
+    print(f"\nSaved {len(results)} rows to {filename}")
 
 
 # ── Main ──────────────────────────────────────────────────────────────────────
@@ -194,9 +245,17 @@ def main():
         if matches_keyword(row["title"]) and not should_exclude(row["title"])
     ]
 
+    unique = deduplicate(filtered)
+
     print(f"Matching rows (after filtering): {len(filtered)}")
-    for row in filtered:
+    print(f"Unique tenders (after deduplication): {len(unique)}")
+    for row in unique:
         print(f"  {row['title'][:80]}")
+
+    print("\nRunning sanity check...")
+    sanity_check(unique)
+
+    save_csv(unique, OUTPUT_FILE)
 
 
 if __name__ == "__main__":
