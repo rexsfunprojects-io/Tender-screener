@@ -154,7 +154,7 @@ def parse_table(html):
             link_tag.get_text(strip=True) if link_tag
             else title_cell.get_text(strip=True)
         )
-        relative_link = link_tag["href"] if link_tag else ""
+        relative_link = link_tag.get("href", "") if link_tag else ""
         full_link = (
             BASE_URL + relative_link
             if relative_link.startswith("/")
@@ -233,7 +233,11 @@ def main():
     for keyword in KEYWORDS:
         print(f"Searching: {keyword!r}")
         url = build_url(keyword)
-        html = fetch_page(url)
+        try:
+            html = fetch_page(url)
+        except requests.exceptions.RequestException as e:
+            print(f"  WARNING: request failed for {keyword!r} — {e}. Skipping.")
+            continue
         rows = parse_table(html)
         print(f"  → {len(rows)} results")
         all_rows.extend(rows)
