@@ -1,0 +1,170 @@
+"""
+tender-screener
+---------------
+Searches CanadaBuys for open Alberta hauling/hired-equipment tenders,
+filters out false positives, and saves a clean list to results.csv.
+"""
+
+import csv
+import re
+import time
+from urllib.parse import quote
+
+import requests
+from bs4 import BeautifulSoup
+
+# ── Configuration — edit these lists to change what the screener looks for ───
+
+BASE_URL = "https://canadabuys.canada.ca"
+SEARCH_PATH = "/en/tender-opportunities"
+OUTPUT_FILE = "results.csv"
+SLEEP_SECONDS = 2  # pause between requests to be polite to the server
+
+# One search request is sent for each keyword in this list.
+KEYWORDS = [
+    "hauling",
+    "haul",
+    "trucking",
+    "towing",
+    "tow truck",
+    "lowbed",
+    "low bed",
+    "hired equipment",
+    "equipment rental",
+    "equipment and operator",
+    "operated equipment",
+    "hourly work",
+    "gravel",
+]
+
+# Titles that contain any of these words are dropped, even if a keyword matched.
+EXCLUDE_WORDS = [
+    "bridge",
+    "culvert",
+    "consulting",
+    "study",
+    "design services",
+]
+
+# After filtering, the script warns if any of these phrases are absent from
+# the results — a quick check that the filter isn't accidentally too strict.
+SANITY_CHECK_TITLES = [
+    "Hired Equipment Services",
+    "Hourly Work List",
+]
+
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (compatible; tender-screener/1.0)"
+    )
+}
+
+# ── Functions ─────────────────────────────────────────────────────────────────
+
+
+def build_url(keyword):
+    """Return the CanadaBuys search URL for a single keyword.
+
+    The status and location codes are fixed:
+      status[87]=87   → Open notices only
+      location[1459]=1459 → Alberta only
+    """
+    return (
+        f"{BASE_URL}{SEARCH_PATH}"
+        f"?words={quote(keyword, safe='')}"
+        f"&status%5B87%5D=87"
+        f"&location%5B1459%5D=1459"
+        f"&record_per_page=200"
+    )
+
+
+def fetch_page(url):
+    """Download the page at url and return its HTML text.
+
+    Sleeps SLEEP_SECONDS before the request so we don't hammer the server.
+    Prints a warning if the results table is 200 rows — the maximum the site
+    returns — because that means some matching tenders may be cut off.
+    """
+    time.sleep(SLEEP_SECONDS)
+    response = requests.get(url, headers=HEADERS, timeout=30)
+    response.raise_for_status()
+    html = response.text
+
+    soup = BeautifulSoup(html, "html.parser")
+    tbody = soup.find("tbody")
+    if tbody:
+        row_count = len(tbody.find_all("tr"))
+        if row_count >= 200:
+            print(
+                f"  WARNING: got {row_count} rows — "
+                "results may be cut off for this keyword."
+            )
+
+    return html
+
+
+def parse_table(html):
+    """Read the results table and return a list of row dicts.
+
+    Each dict has these keys:
+      title, category, open_date, close_date, organization, link
+
+    Returns an empty list if the page has no results table.
+    """
+    soup = BeautifulSoup(html, "html.parser")
+    tbody = soup.find("tbody")
+    if not tbody:
+        return []
+
+    rows = []
+    for tr in tbody.find_all("tr"):
+        cells = tr.find_all("td")
+        if len(cells) < 5:
+            continue
+
+        title_cell = cells[0]
+        link_tag = title_cell.find("a")
+        title = (
+            link_tag.get_text(strip=True) if link_tag
+            else title_cell.get_text(strip=True)
+        )
+        relative_link = link_tag["href"] if link_tag else ""
+        full_link = (
+            BASE_URL + relative_link
+            if relative_link.startswith("/")
+            else relative_link
+        )
+
+        rows.append({
+            "title": title,
+            "category": cells[1].get_text(strip=True),
+            "open_date": cells[2].get_text(strip=True),
+            "close_date": cells[3].get_text(strip=True),
+            "organization": cells[4].get_text(strip=True),
+            "link": full_link,
+        })
+
+    return rows
+
+
+# ── Main ──────────────────────────────────────────────────────────────────────
+
+
+def main():
+    all_rows = []
+
+    for keyword in KEYWORDS:
+        print(f"Searching: {keyword!r}")
+        url = build_url(keyword)
+        html = fetch_page(url)
+        rows = parse_table(html)
+        print(f"  → {len(rows)} results")
+        all_rows.extend(rows)
+
+    print(f"\nTotal rows (before filtering): {len(all_rows)}")
+    for row in all_rows:
+        print(f"  {row['title'][:80]}")
+
+
+if __name__ == "__main__":
+    main()
