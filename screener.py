@@ -6,6 +6,7 @@ filters out false positives, and saves a clean list to results.csv.
 """
 
 import csv
+import os
 import re
 import time
 from datetime import date
@@ -55,9 +56,15 @@ SANITY_CHECK_TITLES = [
     "Hourly Work List",
 ]
 
+# Set CONTACT_EMAIL in your shell so the server knows who to contact if needed:
+#   export CONTACT_EMAIL="you@example.com"
+# To make it permanent on a Mac, add that line to ~/.zprofile and re-open Terminal.
+_contact = os.environ.get("CONTACT_EMAIL")
 HEADERS = {
     "User-Agent": (
-        "Mozilla/5.0 (compatible; tender-screener/1.0)"
+        f"Mozilla/5.0 (compatible; tender-screener/1.0; {_contact})"
+        if _contact
+        else "Mozilla/5.0 (compatible; tender-screener/1.0)"
     )
 }
 
